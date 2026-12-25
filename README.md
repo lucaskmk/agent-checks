@@ -1,5 +1,7 @@
 # agent-checks
 
+[![test](https://github.com/lucaskmk/agent-checks/actions/workflows/test.yml/badge.svg)](https://github.com/lucaskmk/agent-checks/actions/workflows/test.yml)
+
 Five skills for coding agents. Each one comes with a script that checks something the agent would otherwise guess.
 
 | Skill | The question it answers |
@@ -80,7 +82,7 @@ Each `SKILL.md` ends with its limits. In short: a clean result means that these 
 node --test tests/
 ```
 
-The PowerShell tests are skipped outside Windows. So far everything was tested only on Windows, with Node 26. Reports from macOS, Linux and older versions of Node are welcome.
+The PowerShell tests are skipped outside Windows. Every change is tested on Windows, Linux and macOS, with Node 18 and 26.
 
 ## License
 

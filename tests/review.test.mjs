@@ -101,6 +101,17 @@ test("a git.exe planted in the repository is not used", { skip: process.platform
   assert.match(node("before-public", [root], { cwd }).stdout, /branches and tags checked: main/);
 }));
 
+const python = ["python3", "python"].find((name) => spawnSync(name, ["-c", ""]).status === 0);
+
+test("test-duel measures Python, and checks the syntax first", { skip: !python && "needs Python" }, () => inFolder({
+  "calc.py": "def add(a, b):\n    return a + b\n\n\ndef is_free(price):\n    return price == 0\n",
+  "t.py": "import sys\nfrom calc import add\nsys.exit(0 if add(1, 2) == 3 else 1)\n",
+}, async (root) => {
+  const { results, broken, checked } = await duel({ root, file: "calc.py", suites: { a: `${python} t.py` } });
+  assert.deepEqual(results.map(({ from, to, caught }) => [from, to, caught.a]), [["+", "-", true], ["==", "!=", false], ["0", "1", false]]);
+  assert.deepEqual([broken, checked], [0, true]);
+}));
+
 // ---------- before-public
 
 test("before-public does not call an empty history clean", () => inRepo({ "a.txt": ip }, (root) => {
