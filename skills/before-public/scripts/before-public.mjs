@@ -2,7 +2,8 @@
 // Looks for what a git repository would expose if it became public, in every commit and not only in the current files.
 // Reads only. No network. Values are masked unless --show is used.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PATTERNS = [
@@ -64,8 +65,15 @@ Object.entries(GIT_SETTINGS).forEach(([key, value], index) => {
   ENV[`GIT_CONFIG_KEY_${index}`] = key;
   ENV[`GIT_CONFIG_VALUE_${index}`] = value;
 });
-// on Windows, never run a git.exe that lives in the repository; the lookup uses the settings of this process
-process.env.NoDefaultCurrentDirectoryInExePath = "1";
+
+// Windows looks for a program in the current folder first, so a repository could bring its own.
+// Take the full path from PATH instead.
+function findProgram(name) {
+  if (process.platform !== "win32") return name;
+  const folder = (process.env.PATH ?? "").split(delimiter).find((path) => isAbsolute(path) && existsSync(join(path, `${name}.exe`)));
+  return folder ? join(folder, `${name}.exe`) : `${name}-not-found`;
+}
+const GIT = findProgram("git");
 
 export function mask(value) {
   if (value.length <= 4) return "*".repeat(value.length);
@@ -120,13 +128,13 @@ export function hasGps(bytes) {
 }
 
 const git = (repo, ...args) =>
-  execFileSync("git", ["-C", repo, ...args], { env: ENV, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync(GIT, ["-C", repo, ...args], { env: ENV, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
 const gitLines = (repo, ...args) => git(repo, ...args).toString("utf8").split("\n").filter(Boolean);
 const gitNames = (repo, ...args) => git(repo, ...args).toString("utf8").split(/[\0\n]/).filter(Boolean);
 
 // Reads many objects with one git process.
 async function* readBlobs(repo, ids) {
-  const child = spawn("git", ["-C", repo, "cat-file", "--batch"], { env: ENV, stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(GIT, ["-C", repo, "cat-file", "--batch"], { env: ENV, stdio: ["pipe", "pipe", "ignore"] });
   const chunks = child.stdout[Symbol.asyncIterator]();
   let buffer = Buffer.alloc(0);
   const need = async (ready) => {
@@ -173,7 +181,7 @@ async function* readPieces(stream) {
 }
 
 async function scanHistory(repo, report, unread) {
-  const child = spawn("git", ["-C", repo, "log", "--all", "-p", "--text", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
+  const child = spawn(GIT, ["-C", repo, "log", "--all", "-p", "--text", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
     "--diff-merges=first-parent", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %h"], { env: ENV, stdio: ["ignore", "pipe", "ignore"] });
   const finished = new Promise((resolve) => child.on("close", resolve));
   let commit = "";
@@ -216,7 +224,7 @@ function scanMessages(repo, report) {
 }
 
 function runGitleaks(repo, report) {
-  const run = spawnSync("gitleaks", ["git", repo, "--log-opts=--all --diff-merges=first-parent", "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json", "--report-path", "-"],
+  const run = spawnSync(findProgram("gitleaks"), ["git", repo, "--log-opts=--all --diff-merges=first-parent", "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json", "--report-path", "-"],
     { env: ENV, encoding: "utf8", maxBuffer: 1 << 28 });
   if (run.error || run.status !== 0) return false;
   for (const leak of JSON.parse(run.stdout || "[]") ?? []) {
@@ -283,7 +291,7 @@ export async function inspect(folder) {
   const isPattern = (finding) => PATTERNS.some(([name]) => name === finding.kind);
   const values = [...found.values()].filter(isPattern).map((finding) => finding.value);
   const current = values.length
-    ? spawnSync("git", ["-C", repo, "grep", "-ahioF", "--no-color", "-f", "-"], { env: ENV, input: values.join("\n"), encoding: "utf8", maxBuffer: 1 << 28 })
+    ? spawnSync(GIT, ["-C", repo, "grep", "-ahioF", "--no-color", "-f", "-"], { env: ENV, input: values.join("\n"), encoding: "utf8", maxBuffer: 1 << 28 })
     : { status: 0, stdout: "" };
   if (current.error || current.status > 1) throw new Error("git grep failed, so the current files were not checked");
   const inFiles = new Set(current.stdout.toLowerCase().split(/\r?\n/));

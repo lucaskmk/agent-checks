@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Plants small bugs in one file and counts how many each test suite catches. Works on a temporary copy.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// on Windows, never run a program that lives in the project instead of the real one
-process.env.NoDefaultCurrentDirectoryInExePath = "1";
+// Windows looks for a program in the current folder first, so a repository could bring its own.
+// Take the full path from PATH instead.
+function findProgram(name) {
+  if (process.platform !== "win32") return name;
+  const folder = (process.env.PATH ?? "").split(delimiter).find((path) => isAbsolute(path) && existsSync(join(path, `${name}.exe`)));
+  return folder ? join(folder, `${name}.exe`) : `${name}-not-found`;
+}
 
 const HASH_COMMENTS = new Set([".py", ".rb", ".sh"]);
 const LINKED = ["node_modules", ".venv", "venv"];
@@ -52,7 +57,7 @@ let running = null;
 
 // a command has children of its own, so stop the whole tree
 function stopTree(child) {
-  if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+  if (process.platform === "win32") spawnSync(findProgram("taskkill"), ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
   else {
     try {
       process.kill(-child.pid, "SIGKILL");
@@ -87,7 +92,7 @@ function compileCommand(file) {
   const extension = extname(file);
   if ([".js", ".mjs", ".cjs"].includes(extension)) return [process.execPath, "--check", `./${file}`];
   if (extension !== ".py") return null;
-  const python = ["python3", "python"].find((name) => spawnSync(name, ["-c", ""], { stdio: "ignore" }).status === 0);
+  const python = ["python3", "python"].map(findProgram).find((name) => spawnSync(name, ["-c", ""], { stdio: "ignore" }).status === 0);
   if (!python) throw new Error("no working Python found for the syntax check. Pass one with --check.");
   // ast.parse leaves no .pyc behind, and an old .pyc could hide the next bug
   return [python, "-c", "import ast, sys; ast.parse(open(sys.argv[1], 'rb').read())", file];
@@ -132,7 +137,8 @@ export async function duel({ root: folder, file, suites, max = 40, check, log = 
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   for (const signal of signals) process.once(signal, interrupted);
   try {
-    const filter = (path) => {
+    const filter = (given) => {
+      const path = given.replace(/^\\\\\?\\/, ""); // Node 18 on Windows adds this prefix
       if (path === root) return true;
       const name = basename(path);
       if (LINKED.includes(name)) links.push(join(copy, relative(root, path)));

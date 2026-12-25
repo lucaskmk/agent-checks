@@ -2,11 +2,17 @@
 // Checks the file:line citations of a report against the real code. No dependencies, no network.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// on Windows, never run a git.exe that lives in the repository
-process.env.NoDefaultCurrentDirectoryInExePath = "1";
+// Windows looks for a program in the current folder first, so a repository could bring its own.
+// Take the full path from PATH instead.
+function findProgram(name) {
+  if (process.platform !== "win32") return name;
+  const folder = (process.env.PATH ?? "").split(delimiter).find((path) => isAbsolute(path) && existsSync(join(path, `${name}.exe`)));
+  return folder ? join(folder, `${name}.exe`) : `${name}-not-found`;
+}
+const GIT = findProgram("git");
 
 const EXTENSION = String.raw`\.\p{L}[\p{L}\p{N}_]{0,14}`;
 const PLAIN_NAMES = "Dockerfile|Makefile|Rakefile|Gemfile|Procfile|Justfile|LICENSE|README|CODEOWNERS";
@@ -81,7 +87,7 @@ function loader(folder, ref) {
   const root = realpathSync(folder);
   // settings of the repository must not run commands
   const git = (...args) =>
-    execFileSync("git", ["-C", root, "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
+    execFileSync(GIT, ["-C", root, "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", ...args], {
       encoding: "utf8",
       maxBuffer: 1 << 28,
       stdio: ["ignore", "pipe", "ignore"],
