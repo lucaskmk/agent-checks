@@ -15,7 +15,7 @@ No dependencies and no network calls. The scripts do not change your files. When
 ## Install
 
 ```
-npx skills add OWNER/agent-checks
+npx skills add lucaskmk/agent-checks
 ```
 
 Or copy a folder from `skills/` to `~/.claude/skills/`. The scripts also work alone, without any agent.
